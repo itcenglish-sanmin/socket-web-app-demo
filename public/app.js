@@ -31,6 +31,13 @@
         const [meta, setMeta] = useState({guestCount: 0, maxGuests: 6});
         const [audioReady, setAudioReady] = useState(false);
         const audioRef = useRef(null);
+        const roleRef = useRef(null);
+        const roomRef = useRef(null);
+
+        useEffect(() => {
+            roleRef.current = role;
+            roomRef.current = room;
+        }, [role, room]);
 
         const shareUrl = useMemo(() => {
             if (!room) {
@@ -74,6 +81,10 @@
             socket.emit('host-state', {
                 roomId: room.roomId,
                 state: nextState,
+            }, (response) => {
+                if (response && !response.ok) {
+                    setMessage(response.message || 'Host 상태를 전달할 수 없습니다.');
+                }
             });
         };
 
@@ -132,26 +143,33 @@
             socket.on('viewer-state', setState);
             socket.on('room-meta', setMeta);
 
-            const storedHost = readStoredHost();
+            const identify = () => {
+                const storedHost = readStoredHost();
+                const currentRole = roleRef.current;
+                const currentRoom = roomRef.current;
 
-            if (storedHost && (!roomFromUrl || storedHost.roomId === roomFromUrl)) {
-                socket.emit('resume-host', storedHost, (response) => {
-                    if (response.ok) {
-                        applyRoomResponse(response);
-                        return;
-                    }
+                if (roomFromUrl) {
+                    socket.emit('join-room', {roomId: roomFromUrl}, applyRoomResponse);
+                    return;
+                }
 
-                    if (roomFromUrl) {
-                        socket.emit('join-room', {roomId: roomFromUrl}, applyRoomResponse);
-                    }
-                });
-            } else if (roomFromUrl) {
-                socket.emit('join-room', {roomId: roomFromUrl}, applyRoomResponse);
-            }
+                if (storedHost && (!currentRoom || currentRole === 'host')) {
+                    socket.emit('resume-host', storedHost, applyRoomResponse);
+                    return;
+                }
+
+                if (currentRole === 'guest' && currentRoom) {
+                    socket.emit('join-room', {roomId: currentRoom.roomId}, applyRoomResponse);
+                }
+            };
+
+            socket.on('connect', identify);
+            identify();
 
             return () => {
                 socket.off('viewer-state');
                 socket.off('room-meta');
+                socket.off('connect', identify);
             };
         }, []);
 
